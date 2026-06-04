@@ -1,0 +1,78 @@
+name: Build ISO
+
+# Builds an installer ISO of ghcr.io/toxicbwidev/bazzite-custom using the
+# maintained upstream JasonN3/build-container-installer (the ublue-os
+# isogenerator is archived and redirects here).
+#
+# The ISO uses the image's baked-in Anaconda defaults
+# (files/system/usr/share/anaconda/interactive-defaults.ks) which auto-wipe
+# the target disk (zerombr + clearpart --all --initlabel + autopart) while
+# keeping the installer INTERACTIVE — the user still sees the Anaconda summary
+# and sets timezone + creates their account in the GUI. Timezone is NOT baked.
+
+on:
+  workflow_dispatch:        # manual trigger from the Actions tab
+  workflow_run:
+    workflows: ["bluebuild"] # auto-run after the image rebuild succeeds
+    types: [completed]
+    branches: [main]
+
+env:
+  ARCH: x86_64
+  IMAGE_NAME: bazzite-custom
+  IMAGE_REPO: ghcr.io/toxicbwidev
+  IMAGE_TAG: latest
+  VARIANT: Kinoite          # Bazzite is KDE Plasma -> Kinoite base
+  VERSION: "44"             # Fedora release of the image (confirmed: 44.20260515)
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    # only run the auto (workflow_run) path when the image build actually succeeded
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
+
+      - name: Build ISO
+        id: build
+        uses: jasonn3/build-container-installer@v1.4.0
+        with:
+          arch: ${{ env.ARCH }}
+          image_name: ${{ env.IMAGE_NAME }}
+          image_repo: ${{ env.IMAGE_REPO }}
+          image_tag: ${{ env.IMAGE_TAG }}
+          version: ${{ env.VERSION }}
+          variant: ${{ env.VARIANT }}
+          image_signed: "true"
+          # enroll the Universal Blue akmods secure-boot key so signed NVIDIA
+          # modules load under Secure Boot; user types this password in MOK manager
+          secure_boot_key_url: https://github.com/ublue-os/akmods/raw/main/certs/public_key.der
+          enrollment_password: universalblue
+          rootfs_size: "12"
+          iso_name: ${{ env.IMAGE_NAME }}-${{ env.VERSION }}.iso
+
+      - name: Upload ISO as artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.iso_name }}
+          path: |
+            ${{ steps.build.outputs.iso_path }}/${{ steps.build.outputs.iso_name }}
+            ${{ steps.build.outputs.iso_path }}/${{ steps.build.outputs.iso_name }}-CHECKSUM
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
